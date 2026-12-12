@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Windy Route — Sailing Path Planner in a Vector Field</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Left / Main Interactive Nautical Canvas -->
+    <main class="viewport">
+      <canvas id="sea-canvas"></canvas>
+
+      <!-- Top Floating Action Bar -->
+      <header class="hud-topbar">
+        <div class="brand">
+          <svg class="brand-icon" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path d="M14 3L23 20H14V3Z" fill="currentColor" opacity="0.95"/>
+            <path d="M12.5 7L6 20H12.5V7Z" fill="currentColor" opacity="0.55"/>
+            <path d="M4 22.5C7 24.5 21 24.5 24 22.5L22.5 25H5.5L4 22.5Z" fill="currentColor" opacity="0.85"/>
+          </svg>
+          <div>
+            <h1>Windy Route</h1>
+            <span class="subtitle">Anisotropic Sailing Path Planner</span>
+          </div>
+        </div>
+
+        <div class="toolbar-actions">
+          <button id="btn-randomize" class="btn btn-primary" title="Generate a new random wind vector field and island archipelago">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M3 7h3.5l2 3-2 3H3M17 7h-3.5l-2 3 2 3H17M14.5 4.5L17 7l-2.5 2.5M14.5 10.5L17 13l-2.5 2.5"/>
+            </svg>
+            Randomize Sea &amp; Wind
+          </button>
+
+          <div class="segmented" role="group" aria-label="Map interaction mode">
+            <button id="mode-drag" class="seg-btn active" data-mode="drag" title="Drag Start or End beacons directly on the sea">
+              Move Points
+            </button>
+            <button id="mode-start" class="seg-btn" data-mode="start" title="Click on water to place the Start point">
+              <span class="dot dot-start"></span>Set Start
+            </button>
+            <button id="mode-end" class="seg-btn" data-mode="end" title="Click on water to place the Destination point">
+              <span class="dot dot-end"></span>Set End
+            </button>
+          </div>
+
+          <button id="btn-animate" class="btn btn-secondary" title="Sail the ship along the planned optimal route">
+            <span id="animate-icon">▶</span>
+            <span id="animate-label">Sail Route</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Bottom-Left Route Telemetry HUD -->
+      <section class="hud-stats" aria-label="Route metrics">
+        <div class="stat-card">
+          <span class="stat-label">Optimal Sailing Time</span>
+          <span class="stat-value" id="stat-time">--</span>
+          <span class="stat-sub" id="stat-vs-direct">vs direct route</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Route Distance</span>
+          <span class="stat-value" id="stat-distance">--</span>
+          <span class="stat-sub" id="stat-avg-speed">avg -- kn</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">Maneuvers</span>
+          <span class="stat-value" id="stat-tacks">--</span>
+          <span class="stat-sub" id="stat-compute">solved in -- ms</span>
+        </div>
+        <div class="stat-card stat-live" id="live-ship-card" hidden>
+          <span class="stat-label">Ship Telemetry</span>
+          <span class="stat-value" id="stat-live-speed">-- kn</span>
+          <span class="stat-sub" id="stat-live-pos">--</span>
+        </div>
+      </section>
+
+      <!-- Bottom-Right Legend & Cursor Inspector -->
+      <aside class="hud-bottom-right">
+        <div class="inspector" id="cursor-inspector">
+          <span class="inspector-item">Wind: <strong id="insp-wind">--</strong></span>
+          <span class="inspector-sep">•</span>
+          <span class="inspector-item">ETA from Start: <strong id="insp-eta">--</strong></span>
+        </div>
+        <div class="legend">
+          <span class="legend-item"><i class="swatch swatch-optimal"></i>Optimal Sailing Path</span>
+          <span class="legend-item"><i class="swatch swatch-direct"></i>Shortest Geometric Path</span>
+          <span class="legend-item"><i class="swatch swatch-tack"></i>Tack / Gybe</span>
+          <span class="legend-item"><i class="swatch swatch-wind"></i>Wind Vectors</span>
+        </div>
+      </aside>
+
+      <!-- Status Toast / Unreachable Warning -->
+      <div id="status-banner" class="status-banner" hidden></div>
+    </main>
+
+    <!-- Right Configuration Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h2>Sailing Ship Parameters</h2>
+        <select id="preset-select" class="preset-select" aria-label="Ship class preset">
+          <option value="sloop">Cruising Sloop</option>
+          <option value="racer">Ocean Racing Yacht</option>
+          <option value="catamaran">Foiling Catamaran</option>
+          <option value="galleon">Square-Rigged Tall Ship</option>
+          <option value="custom">Custom Configuration</option>
+        </select>
+      </div>
+
+      <!-- Live Polar Velocity Diagram -->
+      <section class="panel polar-panel">
+        <div class="panel-title-row">
+          <h3>Polar Velocity Diagram</h3>
+          <span class="badge" id="polar-wind-label">Ref: 15 kn Wind</span>
+        </div>
+        <div class="polar-wrap">
+          <canvas id="polar-canvas" width="260" height="220"></canvas>
+        </div>
+        <p class="panel-hint">
+          Speed vs. True Wind Angle (0° = headwind). Red sector shows the <strong>No-Go Zone</strong> where the ship must tack.
+        </p>
+      </section>
+
+      <!-- Ship Performance Controls -->
+      <section class="panel controls-panel">
+        <h3>Hull &amp; Sail Tuning</h3>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-max-speed">Max Hull Speed</label>
+            <output id="val-max-speed">12.0 kn</output>
+          </div>
+          <input type="range" id="param-max-speed" min="5" max="26" step="0.5" value="12" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-no-go">No-Go Zone Angle</label>
+            <output id="val-no-go">42°</output>
+          </div>
+          <input type="range" id="param-no-go" min="25" max="72" step="1" value="42" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-upwind">Upwind Efficiency</label>
+            <output id="val-upwind">0.68×</output>
+          </div>
+          <input type="range" id="param-upwind" min="0.25" max="1.15" step="0.02" value="0.68" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-reach">Reach Efficiency (Beam/Broad)</label>
+            <output id="val-reach">1.00×</output>
+          </div>
+          <input type="range" id="param-reach" min="0.50" max="1.30" step="0.02" value="1.00" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-downwind">Dead Run Efficiency (180°)</label>
+            <output id="val-downwind">0.62×</output>
+          </div>
+          <input type="range" id="param-downwind" min="0.25" max="1.15" step="0.02" value="0.62" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-tack-penalty">Tack / Gybe Time Penalty</label>
+            <output id="val-tack-penalty">8 min</output>
+          </div>
+          <input type="range" id="param-tack-penalty" min="0" max="35" step="1" value="8" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-wind-ref">Optimal Wind Speed</label>
+            <output id="val-wind-ref">18 kn</output>
+          </div>
+          <input type="range" id="param-wind-ref" min="8" max="30" step="1" value="18" />
+        </div>
+      </section>
+
+      <!-- World & Visualization Options -->
+      <section class="panel controls-panel">
+        <h3>Environment &amp; Visualization</h3>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-islands">Island Density</label>
+            <output id="val-islands">Medium</output>
+          </div>
+          <input type="range" id="param-islands" min="0" max="10" step="1" value="5" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="param-wind-chaos">Wind Turbulence</label>
+            <output id="val-wind-chaos">Medium</output>
+          </div>
+          <input type="range" id="param-wind-chaos" min="1" max="10" step="1" value="5" />
+        </div>
+
+        <div class="toggle-grid">
+          <label class="toggle">
+            <input type="checkbox" id="opt-streamlines" checked />
+            <span>Wind Streamlines</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="opt-arrows" checked />
+            <span>Vector Arrows</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="opt-isochrones" checked />
+            <span>Time Isochrones</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="opt-direct" checked />
+            <span>Geometric Path</span>
+          </label>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
